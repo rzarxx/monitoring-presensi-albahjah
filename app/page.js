@@ -237,8 +237,8 @@ export default function Home() {
       employee,
       type: employee.status_type || "Izin",
       reason: employee.status_reason || "",
-      checkIn: employee.manual_check_in || "",
-      checkOut: employee.manual_check_out || "",
+      checkIn: "",
+      checkOut: "",
       error: "",
     });
   };
@@ -639,8 +639,7 @@ export default function Home() {
                     </td>
                   </tr>
                 ) : report.map((item, idx) => {
-                  const isManualPresence = item.leave_type === "Hadir";
-                  const isLeave  = !!item.leave_type && !isManualPresence;
+                  const isLeave  = !!item.leave_type;
                   const checkIn  = item.check_in ? new Date(item.check_in) : null;
                   const checkOut = item.check_out ? new Date(item.check_out) : null;
                   const same     = checkIn && checkOut && checkIn.getTime() === checkOut.getTime();
@@ -665,7 +664,6 @@ export default function Home() {
                             : <span style={{ fontWeight: 600, color: "var(--color-on-background)", fontSize: "14px" }}>{item.name}</span>
                           : <span style={{ color: "var(--color-error)", fontFamily: "'JetBrains Mono', monospace", fontSize: "12px" }}>UID: {item.device_uid}</span>
                         }
-                        {isManualPresence && <div style={{ fontSize: "11px", color: "var(--color-outline)" }}>Hadir manual</div>}
                       </td>
                       <td style={{ padding: "12px 14px", fontSize: "13px", color: "var(--color-outline)" }}>{item.department || "-"}</td>
                       <td style={{ padding: "12px 14px" }}>
@@ -684,7 +682,7 @@ export default function Home() {
                       <td style={{ padding: "12px 14px" }}>
                         {isLeave ? (
                           <span style={{ fontSize: "12px", color: "var(--color-outline)" }}>-</span>
-                        ) : (checkOut && same) || (isManualPresence && !checkOut) ? (
+                        ) : checkOut && same ? (
                           <span style={{ fontSize: "12px", color: "var(--color-outline)", fontStyle: "italic" }}>Belum absen keluar</span>
                         ) : checkOut ? (
                           <span style={{ display: "inline-flex", alignItems: "center", gap: "6px", padding: "4px 10px", background: "var(--color-surface-variant)", border: "1px solid #c3c6d6", color: "#434654", borderRadius: "6px", fontSize: "13px", fontWeight: 600 }}>
@@ -756,7 +754,7 @@ export default function Home() {
               <select id="attendance-status-type" required value={attendanceStatusModal.type}
                 onChange={(event) => setAttendanceStatusModal((current) => ({ ...current, type: event.target.value }))}
                 style={{ width: "100%", padding: "10px 12px", border: "1px solid #c3c6d6", borderRadius: "8px", color: "var(--color-on-background)", background: "var(--color-surface)" }}>
-                {canRecordManualPresence && <option value="Hadir">Hadir (manual)</option>}
+                {canRecordManualPresence && <option value="Hadir">Hadir</option>}
                 <option value="Izin">Izin</option>
                 <option value="Sakit">Sakit</option>
                 <option value="Alfa">Alfa</option>

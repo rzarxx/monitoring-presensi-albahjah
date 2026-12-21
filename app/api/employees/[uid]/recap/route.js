@@ -69,14 +69,16 @@ export async function GET(request, context) {
     const leaveByDate = new Map(leaves.map((row) => [String(row.date).slice(0, 10), row]));
     const daily = range.dates.map((date) => {
       const scans = byDate.get(date);
-      const scanCount = Number(scans?.scan_count || 0);
       const leave = leaveByDate.get(date);
+      // Hadir yang dicatat Super Admin tampil sama seperti tap mesin.
+      const recorded = !scans && leave?.type === 'Hadir' && leave.manual_check_in ? leave : null;
+      const scanCount = recorded ? (recorded.manual_check_out ? 2 : 1) : Number(scans?.scan_count || 0);
       return {
         date,
         status: scanCount ? 'Hadir' : leave?.type || 'Belum tercatat',
         scan_count: scanCount,
-        check_in: scans?.check_in || (leave?.type === 'Hadir' ? leave.manual_check_in : null) || null,
-        check_out: scans?.check_out || (leave?.type === 'Hadir' ? leave.manual_check_out : null) || null,
+        check_in: scans?.check_in || recorded?.manual_check_in || null,
+        check_out: scans?.check_out || recorded?.manual_check_out || null,
         reason: scanCount ? '' : leave?.reason || '',
       };
     });

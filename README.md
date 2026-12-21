@@ -86,7 +86,7 @@ Migrasi mempertahankan data akun dan dapat dijalankan ulang. Akun database memer
 
 ## Mengaktifkan jam hadir manual
 
-Setelah backup database dan memperbarui kode, jalankan `npm run migrate:manual-attendance` sebelum menjalankan versi baru. Migrasi menambahkan kolom pada tabel `leaves`, mempertahankan data lama, dan dapat dijalankan ulang. Akun database memerlukan hak `ALTER`. Hanya Super Admin dapat menyimpan atau mengubah hadir manual; jam masuk wajib dan jam keluar opsional pada tanggal yang sama. Catatan manual tetap ditandai sebagai manual, dan tap mesin yang muncul kemudian menjadi sumber utama laporan pada hari tersebut.
+Setelah backup database dan memperbarui kode, jalankan `npm run migrate:manual-attendance` sebelum menjalankan versi baru. Migrasi menambahkan kolom pada tabel `leaves`, mempertahankan data lama, dan dapat dijalankan ulang. Akun database memerlukan hak `ALTER`. Hanya Super Admin dapat menyimpan atau mengubah hadir manual; jam masuk wajib dan jam keluar opsional pada tanggal yang sama. Hadir manual yang memiliki jam masuk tampil sama seperti tap mesin pada seluruh dashboard (riwayat, Aktivitas Terkini, angka pindaian, daftar belum tap), profil, Excel, dan PDF. Asalnya tidak hilang: catatan tetap berada di tabel `leaves` beserta `manual_by` (akun pencatat) dan catatannya, tidak disisipkan ke `attendance_logs`. Untuk koreksi, Super Admin membuka profil Pejuang, memilih **Beri Keterangan**, lalu menyimpan ulang pada tanggal yang sama. Tap mesin yang muncul kemudian menjadi sumber utama laporan pada hari tersebut.
 
 ## Mengaktifkan multi-mesin
 

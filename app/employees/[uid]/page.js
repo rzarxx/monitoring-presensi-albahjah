@@ -212,7 +212,7 @@ export default function EmployeeProfile() {
                         <td style={{ padding: "12px 14px" }}>{day.check_in || "—"}</td>
                         <td style={{ padding: "12px 14px" }}>{day.check_out || "—"}</td>
                         <td style={{ padding: "12px 14px", fontSize: "13px", color: "var(--color-on-background)", fontWeight: 600 }}>
-                          {day.status}{day.status === "Hadir" && !day.scan_count ? " (manual)" : ""}{day.reason ? ` — ${day.reason}` : ""}
+                          {day.status}{day.reason ? ` — ${day.reason}` : ""}
                         </td>
                       </tr>
                     ))}
