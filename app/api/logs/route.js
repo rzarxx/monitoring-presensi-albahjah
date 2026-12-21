@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { query } from '@/lib/db';
 import { getUserSession, isDepartmentManager } from '@/lib/auth';
 import { requireDevice } from '@/lib/devices';
+import { lastScan, recordedCheckoutJoin, scanTotal } from '@/lib/recorded-checkout';
 
 const sortableColumns = {
   date: 'date',
@@ -63,6 +64,12 @@ export async function GET(request) {
 
     // Jam hadir yang dicatat Super Admin sebagai baris pindaian (masuk, lalu keluar bila ada),
     // agar panel aktivitas dan angka pindaian sama dengan hari yang berisi tap mesin.
+    // Bila hari itu sudah ada scan, hanya jam keluar yang berlaku (lihat lib/recorded-checkout.js).
+    const lastScanTime = `(
+          SELECT TIME(MAX(a2.timestamp)) FROM attendance_logs a2
+          JOIN device_enrollments de2 ON de2.device_id = a2.device_id AND de2.device_uid = a2.uid
+          WHERE a2.device_id = l.device_id AND DATE(a2.timestamp) = l.date AND de2.employee_uid = l.uid
+        )`;
     const recordedTaps = (conditions, params, limit = '') => query(`
       SELECT CONCAT('leave:', l.id, ':', t.n) AS id,
              (SELECT MIN(de.device_uid) FROM device_enrollments de WHERE de.device_id = l.device_id AND de.employee_uid = l.uid) AS device_uid,
@@ -74,11 +81,8 @@ export async function GET(request) {
       WHERE ${conditions.join(' AND ')}
         AND l.type = 'Hadir' AND l.manual_check_in IS NOT NULL
         AND l.id = (SELECT MAX(l2.id) FROM leaves l2 WHERE l2.device_id = l.device_id AND l2.uid = l.uid AND l2.date = l.date)
-        AND NOT EXISTS (
-          SELECT 1 FROM attendance_logs a2
-          JOIN device_enrollments de2 ON de2.device_id = a2.device_id AND de2.device_uid = a2.uid
-          WHERE a2.device_id = l.device_id AND DATE(a2.timestamp) = l.date AND de2.employee_uid = l.uid
-        )
+        AND CASE WHEN t.n = 1 THEN ${lastScanTime} IS NULL
+                 ELSE COALESCE(${lastScanTime}, l.manual_check_in) = l.manual_check_in END
       ORDER BY timestamp DESC ${limit}
     `, params);
 
@@ -115,13 +119,14 @@ export async function GET(request) {
              COALESCE(MAX(e.name), MAX(de.display_name)) AS name,
              COALESCE(e.department, '') AS department,
              MIN(a.timestamp) AS check_in,
-             MAX(a.timestamp) AS check_out,
-             COUNT(a.id) AS scan_count,
+             ${lastScan} AS check_out,
+             ${scanTotal} AS scan_count,
              NULL AS leave_type,
              NULL AS leave_reason
       FROM attendance_logs a
       LEFT JOIN device_enrollments de ON de.device_id = a.device_id AND de.device_uid = a.uid
       LEFT JOIN employees e ON e.uid = de.employee_uid
+      ${recordedCheckoutJoin}
       ${attWhere}
       GROUP BY DATE(a.timestamp), COALESCE(CAST(de.employee_uid AS CHAR), CONCAT('device:', a.uid)), e.name, e.department
 

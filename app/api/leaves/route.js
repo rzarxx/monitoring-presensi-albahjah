@@ -41,7 +41,7 @@ export async function POST(request) {
     const uid = /^\d+$/.test(uidText) ? Number(uidText) : NaN;
     const date = String(body.date || '');
     const type = String(body.type || '');
-    const reason = String(body.reason || '').trim();
+    let reason = String(body.reason || '').trim();
     const parsedDate = /^\d{4}-\d{2}-\d{2}$/.test(date) ? new Date(`${date}T00:00:00Z`) : null;
     if (!Number.isSafeInteger(uid) || uid < 1 || !parsedDate || Number.isNaN(parsedDate.getTime()) || parsedDate.toISOString().slice(0, 10) !== date || !leaveTypes.has(type) || reason.length > 1000) {
       return NextResponse.json({ error: 'Data keterangan ketidakhadiran tidak valid.' }, { status: 422 });
@@ -49,10 +49,12 @@ export async function POST(request) {
     if (type === 'Hadir' && user.role !== 'superadmin') {
       return NextResponse.json({ error: 'Hanya Super Admin yang dapat mencatat hadir manual.' }, { status: 403 });
     }
-    const checkIn = type === 'Hadir' ? String(body.check_in || '') : '';
+    let checkIn = type === 'Hadir' ? String(body.check_in || '') : '';
     const checkOut = type === 'Hadir' ? String(body.check_out || '') : '';
     const validTime = (value) => /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(value);
-    if (type === 'Hadir' && (!validTime(checkIn) || (checkOut && (!validTime(checkOut) || checkOut <= checkIn)))) {
+    // Tanpa jam masuk berarti hanya mengisi jam keluar; jam masuknya diambil dari catatan yang ada.
+    const checkOutOnly = type === 'Hadir' && !checkIn && validTime(checkOut);
+    if (type === 'Hadir' && !checkOutOnly && (!validTime(checkIn) || (checkOut && (!validTime(checkOut) || checkOut <= checkIn)))) {
       return NextResponse.json({ error: 'Jam masuk wajib diisi dan jam keluar harus lebih akhir pada tanggal yang sama.' }, { status: 422 });
     }
 
@@ -64,16 +66,31 @@ export async function POST(request) {
       return NextResponse.json({ error: 'Karyawan tidak ditemukan.' }, { status: 404 });
     }
 
-    const [scans] = await connection.query(`SELECT a.id FROM attendance_logs a JOIN device_enrollments de ON de.device_id = a.device_id AND de.device_uid = a.uid WHERE de.device_id = ? AND de.employee_uid = ? AND DATE(a.timestamp) = ? LIMIT 1`, [device.id, uid, date]);
-    if (scans.length) {
+    const [[scan]] = await connection.query(`SELECT COUNT(*) AS total, DATE_FORMAT(MIN(a.timestamp), '%H:%i') AS first_time, DATE_FORMAT(MAX(a.timestamp), '%H:%i:%s') AS last_time FROM attendance_logs a JOIN device_enrollments de ON de.device_id = a.device_id AND de.device_uid = a.uid WHERE de.device_id = ? AND de.employee_uid = ? AND DATE(a.timestamp) = ?`, [device.id, uid, date]);
+    const hasScan = Number(scan.total) > 0;
+    if (hasScan && !checkOutOnly) {
       await connection.rollback();
-      return NextResponse.json({ error: 'Pejuang sudah melakukan tap pada tanggal tersebut.' }, { status: 409 });
+      return NextResponse.json({ error: type === 'Hadir' ? 'Pejuang sudah tap masuk di mesin pada tanggal tersebut. Kosongkan jam masuk dan isi jam keluarnya saja.' : 'Pejuang sudah melakukan tap pada tanggal tersebut.' }, { status: 409 });
+    }
+    if (hasScan && scan.last_time.slice(0, 5) !== scan.first_time) {
+      await connection.rollback();
+      return NextResponse.json({ error: 'Jam keluar sudah tercatat di mesin pada tanggal tersebut.' }, { status: 409 });
     }
 
-    const [existing] = await connection.query(`SELECT id, type FROM leaves WHERE device_id = ? AND uid = ? AND date = ?`, [device.id, uid, date]);
+    const [existing] = await connection.query(`SELECT id, type, reason, DATE_FORMAT(manual_check_in, '%H:%i') AS manual_check_in FROM leaves WHERE device_id = ? AND uid = ? AND date = ? ORDER BY id`, [device.id, uid, date]);
     if (user.role !== 'superadmin' && existing.some((row) => row.type === 'Hadir')) {
       await connection.rollback();
       return NextResponse.json({ error: 'Hanya Super Admin yang dapat mengubah hadir manual.' }, { status: 403 });
+    }
+    const recorded = existing.filter((row) => row.type === 'Hadir' && row.manual_check_in).at(-1);
+    if (checkOutOnly) {
+      // Jam scan disimpan lengkap dengan detik sebagai penanda (lihat lib/recorded-checkout.js).
+      checkIn = hasScan ? scan.last_time : recorded?.manual_check_in || '';
+      if (!checkIn || checkOut <= checkIn.slice(0, 5)) {
+        await connection.rollback();
+        return NextResponse.json({ error: checkIn ? 'Jam keluar harus lebih akhir dari jam masuk.' : 'Belum ada jam masuk pada tanggal tersebut.' }, { status: 422 });
+      }
+      reason ||= recorded?.reason || '';
     }
     if (existing.length > 0) {
       await connection.query(`UPDATE leaves SET type = ?, reason = ?, manual_check_in = ?, manual_check_out = ?, manual_by = ? WHERE device_id = ? AND uid = ? AND date = ?`, [type, reason, checkIn || null, checkOut || null, type === 'Hadir' ? user.username || null : null, device.id, uid, date]);

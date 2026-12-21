@@ -5,6 +5,7 @@ import dynamic from "next/dynamic";
 import Link from "next/link";
 import DashboardShell from "@/app/components/DashboardShell";
 import Modal from "@/app/components/Modal";
+import CheckOutModal from "@/app/components/CheckOutModal";
 import DeviceSelect, { useSelectedDevice } from "@/app/components/DeviceSelect";
 import { useRealtimeStream } from "@/app/components/useRealtimeStream";
 
@@ -59,6 +60,7 @@ export default function Home() {
   const [canSync, setCanSync] = useState(false);
   const [canManageAttendance, setCanManageAttendance] = useState(false);
   const [canRecordManualPresence, setCanRecordManualPresence] = useState(false);
+  const [checkOutTarget, setCheckOutTarget] = useState(null);
   const [syncJobId, setSyncJobId] = useState("");
 
   // Clock
@@ -642,7 +644,8 @@ export default function Home() {
                   const isLeave  = !!item.leave_type;
                   const checkIn  = item.check_in ? new Date(item.check_in) : null;
                   const checkOut = item.check_out ? new Date(item.check_out) : null;
-                  const same     = checkIn && checkOut && checkIn.getTime() === checkOut.getTime();
+                  // Dibandingkan per menit, sama seperti laporan Excel dan PDF.
+                  const same     = checkIn && checkOut && Math.floor(checkIn / 60000) === Math.floor(checkOut / 60000);
                   const durMs    = checkIn && checkOut ? checkOut - checkIn : 0;
                   const durHr    = Math.floor(durMs / 3600000);
                   const durMin   = Math.floor((durMs % 3600000) / 60000);
@@ -683,7 +686,17 @@ export default function Home() {
                         {isLeave ? (
                           <span style={{ fontSize: "12px", color: "var(--color-outline)" }}>-</span>
                         ) : checkOut && same ? (
-                          <span style={{ fontSize: "12px", color: "var(--color-outline)", fontStyle: "italic" }}>Belum absen keluar</span>
+                          <span style={{ display: "inline-flex", alignItems: "center", gap: "10px" }}>
+                            <span style={{ fontSize: "12px", color: "var(--color-outline)", fontStyle: "italic" }}>Belum absen keluar</span>
+                            {canRecordManualPresence && item.employee_uid && parsedDate && (
+                              <button type="button" onClick={() => setCheckOutTarget({
+                                uid: item.employee_uid,
+                                name: item.name,
+                                date: parsedDate.toLocaleDateString("en-CA", { timeZone: "Asia/Jakarta" }),
+                                checkIn: checkIn.toLocaleTimeString("id-ID", { timeZone: "Asia/Jakarta", hour: "2-digit", minute: "2-digit" }),
+                              })} style={{ padding: "4px 10px", border: "1px solid var(--color-primary)", borderRadius: "6px", background: "transparent", color: "var(--color-primary)", fontSize: "12px", fontWeight: 600, cursor: "pointer" }}>Isi Jam Keluar</button>
+                            )}
+                          </span>
                         ) : checkOut ? (
                           <span style={{ display: "inline-flex", alignItems: "center", gap: "6px", padding: "4px 10px", background: "var(--color-surface-variant)", border: "1px solid #c3c6d6", color: "#434654", borderRadius: "6px", fontSize: "13px", fontWeight: 600 }}>
                             <span className="material-symbols-outlined" style={{ fontSize: "14px" }}>logout</span>
@@ -784,6 +797,8 @@ export default function Home() {
           </form>
         )}
       </Modal>
+
+      <CheckOutModal target={checkOutTarget} deviceId={selectedDeviceId} onClose={() => setCheckOutTarget(null)} onSaved={() => fetchLogs(true)} />
 
       {/* Sync Result Modal */}
       <Modal isOpen={syncModal.open} onClose={() => setSyncModal({ open: false, message: "", success: null })} title={!syncModal.success ? "Sinkronisasi Gagal" : syncModal.diagnostics?.warnings?.length ? "Sinkronisasi Selesai dengan Peringatan" : "Sinkronisasi Berhasil"} size="sm">
