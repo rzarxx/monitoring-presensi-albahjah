@@ -16,7 +16,7 @@ async function createRoute({ user, employee = { uid: 7, department: 'Teknik', de
         const matches = employee && params[0] === employee.uid && params[scoped ? 2 : 1] === employee.deviceId && (!scoped || params[1] === employee.department);
         return [matches ? [{ uid: employee.uid }] : []];
       }
-      if (sql.includes('FROM attendance_logs')) return [[scans ? { total: 1, first_time: '07:30', last_time: '07:30:12' } : { total: 0, first_time: null, last_time: null }]];
+      if (sql.includes('FROM attendance_logs')) return [[scans ? { total: 1, span_minutes: 0, last_time: '07:30:12', ...scans } : { total: 0, span_minutes: null, last_time: null }]];
       if (sql.startsWith('SELECT id, type')) return [existing];
       if (sql.startsWith('INSERT INTO leaves')) { calls.push({ insert: params }); return [{ affectedRows: 1 }]; }
       throw new Error(`Unexpected SQL: ${sql}`);
@@ -28,6 +28,7 @@ async function createRoute({ user, employee = { uid: 7, department: 'Teknik', de
     '@/lib/auth': { getUserSession: async () => user, isDepartmentManager: (role) => ['manager', 'kepala_divisi', 'kepala_subdivisi'].includes(role) },
     '@/lib/devices': { requireDevice: async (params) => ({ id: Number(params.get('device_id')) }) },
     '@/lib/events': { emitRealtimeEvent: () => calls.push('event') },
+    '@/lib/attendance-rules': { DOUBLE_TAP_MINUTES: 30 },
   };
   const routeModule = new vm.SourceTextModule(fs.readFileSync('app/api/leaves/route.js', 'utf8'));
   await routeModule.link((specifier) => {
@@ -75,6 +76,10 @@ test('jam keluar untuk Pejuang yang sudah tap masuk hanya dapat diisi Super Admi
   assert.ok(!route.calls.some((call) => call.insert));
   assert.equal((await route.post(checkOut('16:00'))).status, 200);
   assert.deepEqual(route.calls.find((call) => call.insert).insert, [2, 7, '2026-10-30', 'Hadir', '', '07:30:12', '16:00', 'super']);
+  for (const [span_minutes, status] of [[1, 200], [30, 200], [31, 409]]) {
+    const tapped = await createRoute({ user: { role: 'superadmin' }, scans: { total: 2, span_minutes } });
+    assert.equal((await tapped.post(checkOut('16:00'))).status, status);
+  }
 });
 
 test('kepala hanya dapat menyimpan status anggota departemen dan mesin sendiri', async () => {

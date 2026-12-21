@@ -8,6 +8,10 @@ import { useRealtimeStream } from "@/app/components/useRealtimeStream";
 import { useParams } from "next/navigation";
 import Modal from "@/app/components/Modal";
 import CheckOutModal from "@/app/components/CheckOutModal";
+import { DOUBLE_TAP_MINUTES } from "@/lib/attendance-rules";
+
+const minutesOf = (time) => Number(time.slice(0, 2)) * 60 + Number(time.slice(3, 5));
+const needsCheckOut = (day) => Boolean(day.check_in) && (!day.check_out || minutesOf(day.check_out) - minutesOf(day.check_in) <= DOUBLE_TAP_MINUTES);
 
 function todayInJakarta() {
   const parts = new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Jakarta", year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(new Date());
@@ -213,9 +217,10 @@ export default function EmployeeProfile() {
                         </td>
                         <td style={{ padding: "12px 14px" }}>{day.check_in || "—"}</td>
                         <td style={{ padding: "12px 14px" }}>
-                          {canRecordManualPresence && day.check_in && (!day.check_out || day.check_out === day.check_in)
+                          {day.check_out && day.check_out !== day.check_in ? <span style={{ marginRight: "10px" }}>{day.check_out}</span> : null}
+                          {canRecordManualPresence && needsCheckOut(day)
                             ? <button type="button" onClick={() => setCheckOutTarget({ uid, name: employee.name, date: day.date, checkIn: day.check_in })} style={{ padding: "4px 10px", border: "1px solid var(--color-primary)", borderRadius: "6px", background: "transparent", color: "var(--color-primary)", fontSize: "12px", fontWeight: 600, cursor: "pointer" }}>Isi Jam Keluar</button>
-                            : day.check_out || "—"}
+                            : day.check_out && day.check_out !== day.check_in ? null : "—"}
                         </td>
                         <td style={{ padding: "12px 14px", fontSize: "13px", color: "var(--color-on-background)", fontWeight: 600 }}>
                           {day.status}{day.reason ? ` — ${day.reason}` : ""}
