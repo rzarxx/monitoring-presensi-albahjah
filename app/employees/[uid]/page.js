@@ -7,6 +7,7 @@ import DeviceSelect, { useSelectedDevice } from "@/app/components/DeviceSelect";
 import { useRealtimeStream } from "@/app/components/useRealtimeStream";
 import { useParams } from "next/navigation";
 import Modal from "@/app/components/Modal";
+import CheckOutModal from "@/app/components/CheckOutModal";
 
 function todayInJakarta() {
   const parts = new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Jakarta", year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(new Date());
@@ -22,6 +23,7 @@ export default function EmployeeProfile() {
   const [isLoading, setIsLoading] = useState(true);
   const [canManageAttendance, setCanManageAttendance] = useState(false);
   const [canRecordManualPresence, setCanRecordManualPresence] = useState(false);
+  const [checkOutTarget, setCheckOutTarget] = useState(null);
   const [absenceModal, setAbsenceModal] = useState({ open: false, type: "Izin", date: todayInJakarta(), reason: "", error: "" });
   const [isSavingAbsence, setIsSavingAbsence] = useState(false);
   const [period, setPeriod] = useState("weekly");
@@ -210,7 +212,11 @@ export default function EmployeeProfile() {
                           {new Date(`${day.date}T00:00:00Z`).toLocaleDateString("id-ID", { timeZone: "UTC", weekday: "long", day: "numeric", month: "long", year: "numeric" })}
                         </td>
                         <td style={{ padding: "12px 14px" }}>{day.check_in || "—"}</td>
-                        <td style={{ padding: "12px 14px" }}>{day.check_out || "—"}</td>
+                        <td style={{ padding: "12px 14px" }}>
+                          {canRecordManualPresence && day.check_in && (!day.check_out || day.check_out === day.check_in)
+                            ? <button type="button" onClick={() => setCheckOutTarget({ uid, name: employee.name, date: day.date, checkIn: day.check_in })} style={{ padding: "4px 10px", border: "1px solid var(--color-primary)", borderRadius: "6px", background: "transparent", color: "var(--color-primary)", fontSize: "12px", fontWeight: 600, cursor: "pointer" }}>Isi Jam Keluar</button>
+                            : day.check_out || "—"}
+                        </td>
                         <td style={{ padding: "12px 14px", fontSize: "13px", color: "var(--color-on-background)", fontWeight: 600 }}>
                           {day.status}{day.reason ? ` — ${day.reason}` : ""}
                         </td>
@@ -225,12 +231,13 @@ export default function EmployeeProfile() {
           </div>
         )}
       </div>
+      <CheckOutModal target={checkOutTarget} deviceId={deviceId} onClose={() => setCheckOutTarget(null)} onSaved={loadRecap} />
       <Modal isOpen={absenceModal.open} onClose={() => setAbsenceModal({ open: false, type: "Izin", date: todayInJakarta(), reason: "", error: "" })} title="Keterangan Kehadiran" size="sm">
         <form onSubmit={saveAbsence} style={{ display: "grid", gap: "14px" }}>
           <label>Tanggal<input required type="date" value={absenceModal.date} onChange={(event) => setAbsenceModal((current) => ({ ...current, date: event.target.value }))} style={{ display: "block", width: "100%", marginTop: "6px", padding: "8px", boxSizing: "border-box" }} /></label>
           <label>Keterangan<select value={absenceModal.type} onChange={(event) => setAbsenceModal((current) => ({ ...current, type: event.target.value }))} style={{ display: "block", width: "100%", marginTop: "6px", padding: "8px" }}>{canRecordManualPresence && <option>Hadir</option>}<option>Izin</option><option>Sakit</option><option>Alfa</option><option>Cuti</option></select></label>
           {absenceModal.type === 'Hadir' && canRecordManualPresence && <>
-            <label>Jam masuk (WIB)<input required type="time" value={absenceModal.checkIn || ''} onChange={(event) => setAbsenceModal((current) => ({ ...current, checkIn: event.target.value }))} style={{ display: "block", width: "100%", padding: "8px" }} /></label>
+            <label>Jam masuk (WIB, kosongkan bila sudah tercatat)<input type="time" value={absenceModal.checkIn || ''} onChange={(event) => setAbsenceModal((current) => ({ ...current, checkIn: event.target.value }))} style={{ display: "block", width: "100%", padding: "8px" }} /></label>
             <label>Jam keluar (WIB, opsional)<input type="time" value={absenceModal.checkOut || ''} onChange={(event) => setAbsenceModal((current) => ({ ...current, checkOut: event.target.value }))} style={{ display: "block", width: "100%", padding: "8px" }} /></label>
           </>}
           <label>Catatan<textarea value={absenceModal.reason} onChange={(event) => setAbsenceModal((current) => ({ ...current, reason: event.target.value }))} maxLength={1000} rows={3} style={{ display: "block", width: "100%", marginTop: "6px", padding: "8px", boxSizing: "border-box" }} /></label>

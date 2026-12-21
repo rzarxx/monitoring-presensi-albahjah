@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { query } from '@/lib/db';
 import { getUserSession, isDepartmentManager } from '@/lib/auth';
 import { requireDevice } from '@/lib/devices';
+import { lastScan, recordedCheckoutJoin, scanTotal } from '@/lib/recorded-checkout';
 
 const jakartaFormatter = new Intl.DateTimeFormat('en-GB', {
   timeZone: 'Asia/Jakarta', year: 'numeric', month: '2-digit', day: '2-digit',
@@ -48,11 +49,12 @@ export async function GET(request, context) {
 
     const range = dateRange(period);
     const attendance = await query(`
-      SELECT DATE_FORMAT(a.timestamp, '%Y-%m-%d') AS date, COUNT(*) AS scan_count,
+      SELECT DATE_FORMAT(a.timestamp, '%Y-%m-%d') AS date, ${scanTotal} AS scan_count,
              DATE_FORMAT(MIN(a.timestamp), '%H:%i') AS check_in,
-             CASE WHEN MIN(a.timestamp) < MAX(a.timestamp) THEN DATE_FORMAT(MAX(a.timestamp), '%H:%i') ELSE NULL END AS check_out
+             CASE WHEN MIN(a.timestamp) < ${lastScan} THEN DATE_FORMAT(${lastScan}, '%H:%i') ELSE NULL END AS check_out
       FROM attendance_logs a
       JOIN device_enrollments de ON de.device_id = a.device_id AND de.device_uid = a.uid
+      ${recordedCheckoutJoin}
       WHERE a.device_id = ? AND de.employee_uid = ? AND DATE(a.timestamp) BETWEEN ? AND ?
       GROUP BY DATE_FORMAT(a.timestamp, '%Y-%m-%d')
     `, [device.id, uid, range.from, range.to]);

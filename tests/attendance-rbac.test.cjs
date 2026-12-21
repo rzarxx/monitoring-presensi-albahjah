@@ -16,8 +16,8 @@ async function createRoute({ user, employee = { uid: 7, department: 'Teknik', de
         const matches = employee && params[0] === employee.uid && params[scoped ? 2 : 1] === employee.deviceId && (!scoped || params[1] === employee.department);
         return [matches ? [{ uid: employee.uid }] : []];
       }
-      if (sql.includes('FROM attendance_logs')) return [scans ? [{ id: 1 }] : []];
-      if (sql.startsWith('SELECT id, type FROM leaves')) return [existing];
+      if (sql.includes('FROM attendance_logs')) return [[scans ? { total: 1, first_time: '07:30', last_time: '07:30:12' } : { total: 0, first_time: null, last_time: null }]];
+      if (sql.startsWith('SELECT id, type')) return [existing];
       if (sql.startsWith('INSERT INTO leaves')) { calls.push({ insert: params }); return [{ affectedRows: 1 }]; }
       throw new Error(`Unexpected SQL: ${sql}`);
     },
@@ -59,6 +59,22 @@ test('hanya Super Admin dapat mencatat atau mengubah hadir manual', async () => 
   assert.equal((await superadmin.post(request(7, '2026-10-30', 2, 'Hadir'))).status, 200);
   assert.equal((await superadmin.post(request(7, '2026-10-30', 2, 'Hadir', '', ''))).status, 422);
   assert.equal((await superadmin.post(request(7, '2026-10-30', 2, 'Hadir', '16:00', '08:00'))).status, 422);
+  assert.equal((await superadmin.post(request(7, '2026-10-30', 2, 'Hadir', '', '16:00'))).status, 422);
+});
+
+test('jam keluar untuk Pejuang yang sudah tap masuk hanya dapat diisi Super Admin', async () => {
+  const checkOut = (time, check_in = '') => request(7, '2026-10-30', 2, 'Hadir', check_in, time);
+  for (const role of ['admin', 'sdm', 'manager', 'kepala_divisi', 'kepala_subdivisi']) {
+    const route = await createRoute({ user: { role, department: 'Teknik' }, scans: true });
+    assert.equal((await route.post(checkOut('16:00'))).status, 403);
+    assert.ok(!route.calls.some((call) => call.insert));
+  }
+  const route = await createRoute({ user: { role: 'superadmin', username: 'super' }, scans: true });
+  assert.equal((await route.post(checkOut('07:30'))).status, 422);
+  assert.equal((await route.post(checkOut('16:00', '06:00'))).status, 409);
+  assert.ok(!route.calls.some((call) => call.insert));
+  assert.equal((await route.post(checkOut('16:00'))).status, 200);
+  assert.deepEqual(route.calls.find((call) => call.insert).insert, [2, 7, '2026-10-30', 'Hadir', '', '07:30:12', '16:00', 'super']);
 });
 
 test('kepala hanya dapat menyimpan status anggota departemen dan mesin sendiri', async () => {
