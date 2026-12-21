@@ -54,7 +54,7 @@ export async function GET(request) {
       const durHr = Math.floor(Number(r.dur_min || 0) / 60);
       const durMin = Number(r.dur_min || 0) % 60;
       const durStr   = isSame || !checkIn || !checkOut ? '-' : `${durHr}j ${durMin}m`;
-      const status = r.leave_type ? (r.leave_type === 'Hadir' ? 'Hadir manual' : r.leave_type) : isSame ? 'Masuk Saja' : durHr >= 7 ? 'Hadir Penuh' : checkIn ? 'Kurang Jam' : '-';
+      const status = r.leave_type ? r.leave_type : isSame ? 'Masuk Saja' : durHr >= 7 ? 'Hadir Penuh' : checkIn ? 'Kurang Jam' : '-';
       const sBg      = isSame ? '#fef9c3' : durHr >= 7 ? '#dcfce7' : durHr > 0 ? '#fee2e2' : '#f1f5f9';
       const sColor   = isSame ? '#854d0e' : durHr >= 7 ? '#166534' : durHr > 0 ? '#991b1b' : '#64748b';
       const rowBg    = i % 2 === 0 ? '#ffffff' : '#f8fdf9';

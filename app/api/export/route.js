@@ -197,7 +197,7 @@ export async function GET(request) {
           if (entry.masuk) totalMasuk++;
           if (entry.keluar) totalKeluar++;
           totalDurMs += (entry.durMs || 0);
-          set(R, c,   entry.status === 'Hadir' ? (entry.masuk ? `${entry.masuk} (manual)` : 'Hadir manual') : entry.status || entry.masuk || '-',  { font: { sz: 9, name: 'Calibri', color: { rgb: '0B5E30' } }, fill: { patternType: 'solid', fgColor: { rgb: rowBg } }, alignment: { horizontal: 'center', vertical: 'center' }, border: { top: { style: 'thin', color: { rgb: CLR_BORDER } }, bottom: { style: 'thin', color: { rgb: CLR_BORDER } }, left: { style: 'thin', color: { rgb: CLR_BORDER } }, right: { style: 'thin', color: { rgb: CLR_BORDER } } } });
+          set(R, c,   entry.status || entry.masuk || '-',  { font: { sz: 9, name: 'Calibri', color: { rgb: '0B5E30' } }, fill: { patternType: 'solid', fgColor: { rgb: rowBg } }, alignment: { horizontal: 'center', vertical: 'center' }, border: { top: { style: 'thin', color: { rgb: CLR_BORDER } }, bottom: { style: 'thin', color: { rgb: CLR_BORDER } }, left: { style: 'thin', color: { rgb: CLR_BORDER } }, right: { style: 'thin', color: { rgb: CLR_BORDER } } } });
           set(R, c+1, entry.keluar || '-', { font: { sz: 9, name: 'Calibri', color: { rgb: entry.keluar ? '333333' : 'CC0000' } }, fill: { patternType: 'solid', fgColor: { rgb: rowBg } }, alignment: { horizontal: 'center', vertical: 'center' }, border: { top: { style: 'thin', color: { rgb: CLR_BORDER } }, bottom: { style: 'thin', color: { rgb: CLR_BORDER } }, left: { style: 'thin', color: { rgb: CLR_BORDER } }, right: { style: 'thin', color: { rgb: CLR_BORDER } } } });
         } else {
           set(R, c,   '', normalCell(rowBg));
@@ -240,7 +240,7 @@ export async function GET(request) {
       { wch: 14 }, // Dept
     ];
     for (let i = 0; i < allDates.length * 2; i++) {
-      colWidths.push({ wch: 14 }); // Jam atau keterangan manual
+      colWidths.push({ wch: 14 }); // Jam atau keterangan
     }
     colWidths.push({ wch: 14 }); // Total Jam
     colWidths.push({ wch: 11 }); // Total Masuk

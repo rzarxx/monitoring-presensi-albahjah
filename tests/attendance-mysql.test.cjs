@@ -98,7 +98,8 @@ test('attendance queries and department isolation on an isolated MySQL instance'
     const [savedPresence] = await query('SELECT manual_by FROM leaves WHERE device_id = 2 AND uid = 2 AND date = ? LIMIT 1', [today]);
     assert.equal(savedPresence.manual_by, 'super-tester');
     const updated = await report.getAttendanceReport({ deviceId: 2, user, dateFrom: today, dateTo: today, department: user.department });
-    assert.equal(updated.find((row) => row.employee_key === '2').leave_type, 'Hadir');
+    assert.equal(updated.find((row) => row.employee_key === '2').leave_type, null);
+    assert.equal(Number(updated.find((row) => row.employee_key === '2').total_scan), 2);
     assert.equal(updated.find((row) => row.employee_key === '2').jam_masuk, '08:15');
     assert.equal(updated.find((row) => row.employee_key === '2').jam_keluar, '16:30');
     assert.equal(Number(updated.find((row) => row.employee_key === '2').dur_min), 495);
@@ -106,7 +107,14 @@ test('attendance queries and department isolation on an isolated MySQL instance'
     assert.equal(manualRecap.body.daily.find((entry) => entry.date === today).check_in, '08:15');
     assert.equal(manualRecap.body.daily.find((entry) => entry.date === today).check_out, '16:30');
     const manualLogs = await logs.GET({ url: `http://localhost/api/logs?device_id=2&date=${today}&limit=100` });
-    assert.equal(manualLogs.body.report.find((entry) => entry.employee_uid === 2).leave_type, 'Hadir');
+    const manualLog = manualLogs.body.report.find((entry) => entry.employee_uid === 2);
+    assert.equal(manualLog.leave_type, null);
+    assert.equal(Number(manualLog.scan_count), 2);
+    assert.ok(!manualLogs.body.missingAttendance.some((entry) => entry.uid === 2));
+    user.role = 'superadmin';
+    const superLogs = await logs.GET({ url: `http://localhost/api/logs?device_id=2&date=${today}&limit=100` });
+    assert.ok(!superLogs.body.missingAttendance.some((entry) => entry.uid === 2));
+    user.role = 'kepala_divisi';
     const manualStats = await stats.GET({ url: 'http://localhost/api/stats?device_id=2' });
     assert.equal(manualStats.body.data.find((entry) => entry.date === today).hadir, 2);
     dependencies['@/lib/attendance-report'] = { getAttendanceReport: report.getAttendanceReport };
@@ -114,7 +122,8 @@ test('attendance queries and department isolation on an isolated MySQL instance'
     const pdfResponse = await pdf.GET({ url: `http://localhost/api/pdf?device_id=2&date_from=${today}&date_to=${today}` });
     assert.equal(pdfResponse.status, 200, pdfResponse.body?.error);
     const pdfHtml = await pdfResponse.text();
-    assert.match(pdfHtml, /Hadir manual/);
+    assert.doesNotMatch(pdfHtml, /manual/i);
+    assert.equal(pdfHtml.match(/>Hadir Penuh</g).length, 2);
     assert.match(pdfHtml, /08:15/);
     assert.match(pdfHtml, /16:30/);
     assert.doesNotMatch(pdfHtml, /other department/);
@@ -125,9 +134,49 @@ test('attendance queries and department isolation on an isolated MySQL instance'
     const workbook = xlsx.read(Buffer.from(await excelResponse.arrayBuffer()), { type: 'buffer' });
     const cells = xlsx.utils.sheet_to_json(workbook.Sheets[workbook.SheetNames[0]], { header: 1 }).flat();
     assert.equal(cells.filter((value) => value === 'Nama Sama').length, 2);
-    assert.ok(cells.includes('08:15 (manual)'));
+    assert.ok(cells.includes('08:15'));
+    assert.ok(!cells.some((value) => /manual/i.test(String(value))));
     assert.ok(cells.includes('16:30'));
     assert.ok(!cells.includes('Lain'));
+
+    // Jam yang sama dari mesin dan dari Super Admin harus menghasilkan data yang identik.
+    await query("INSERT INTO employees VALUES (21,'Kembar','Uji'),(22,'Kembar','Uji'),(23,'Kembar','Uji'),(24,'Kembar','Uji')");
+    await query("INSERT INTO device_enrollments (device_id,device_uid,employee_uid,display_name) VALUES (4,21,21,'K'),(4,22,22,'K'),(4,23,23,'K'),(4,24,24,'K')");
+    await query('INSERT INTO attendance_logs (device_id,uid,timestamp) VALUES (4,21,?),(4,21,?),(4,23,?)', [`${today} 07:30:00`, `${today} 15:45:00`, `${today} 07:30:00`]);
+    user.role = 'superadmin';
+    for (const [uid, check_out] of [[22, '15:45'], [24, '']]) {
+      const saved = await leaves.POST({ url: 'http://localhost/api/leaves?device_id=4', json: async () => ({ uid, date: today, type: 'Hadir', check_in: '07:30', check_out, reason: 'catatan internal' }) });
+      assert.equal(saved.status, 200, saved.body.error);
+    }
+    const twinReport = await report.getAttendanceReport({ deviceId: 4, user, dateFrom: today, dateTo: today });
+    const twinBody = (await logs.GET({ url: `http://localhost/api/logs?device_id=4&date=${today}&limit=100` })).body;
+    const twinLogs = twinBody.report;
+    assert.deepEqual(twinBody.metrics, { totalScansToday: 6, authorized: 6, unauthorized: 0 });
+    assert.equal(twinBody.missingAttendance.length, 0);
+    const feed = (body, uid) => body.data.filter((entry) => entry.device_uid === uid).map(({ id, device_uid, ...entry }) => (assert.ok(id), assert.ok(device_uid), entry));
+    const undated = (await logs.GET({ url: 'http://localhost/api/logs?device_id=4&limit=100' })).body;
+    for (const body of [twinBody, undated]) {
+      assert.equal(body.data.length, 6);
+      assert.equal(new Set(body.data.map((entry) => entry.id)).size, 6);
+      assert.deepEqual(feed(body, 22), feed(body, 21));
+      assert.deepEqual(feed(body, 24), feed(body, 23));
+    }
+    for (const [machine, recorded] of [[21, 22], [23, 24]]) {
+      const reportRow = (uid) => { const row = { ...twinReport.find((entry) => entry.employee_key === String(uid)) }; delete row.employee_key; return row; };
+      assert.deepEqual(reportRow(recorded), reportRow(machine));
+      const logRow = (uid) => { const row = { ...twinLogs.find((entry) => entry.employee_uid === uid) }; delete row.employee_uid; delete row.device_uid; return row; };
+      assert.deepEqual(logRow(recorded), logRow(machine));
+      const recapDay = async (uid) => (await recap.GET({ url: `http://localhost/api/employees/${uid}/recap?device_id=4&period=weekly` }, { params: Promise.resolve({ uid: String(uid) }) })).body.daily.find((entry) => entry.date === today);
+      assert.deepEqual(await recapDay(recorded), await recapDay(machine));
+    }
+    const twinExcel = await excel.GET({ url: `http://localhost/api/export?device_id=4&date_from=${today}&date_to=${today}` });
+    const twinBook = xlsx.read(Buffer.from(await twinExcel.arrayBuffer()), { type: 'buffer' });
+    const twinRows = xlsx.utils.sheet_to_json(twinBook.Sheets[twinBook.SheetNames[0]], { header: 1 }).filter((row) => row[1] === 'Kembar').map((row) => JSON.stringify(row.slice(1)));
+    assert.equal(twinRows.length, 4);
+    assert.equal(new Set(twinRows).size, 2);
+    const [audit] = await query('SELECT manual_by, reason FROM leaves WHERE device_id = 4 AND uid = 22');
+    assert.deepEqual({ ...audit }, { manual_by: 'super-tester', reason: 'catatan internal' });
+    user.role = 'kepala_divisi';
 
     await query('INSERT INTO attendance_logs (device_id,uid,timestamp) VALUES (2,12,?)', [`${today} 09:00:00`]);
     const afterTap = await report.getAttendanceReport({ deviceId: 2, user, dateFrom: today, dateTo: today, department: user.department });
