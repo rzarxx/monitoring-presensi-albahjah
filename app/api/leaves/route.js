@@ -3,6 +3,7 @@ import { getPool, query } from '@/lib/db';
 import { getUserSession, isDepartmentManager } from '@/lib/auth';
 import { requireDevice } from '@/lib/devices';
 import { emitRealtimeEvent } from '@/lib/events';
+import { DOUBLE_TAP_MINUTES } from '@/lib/attendance-rules';
 
 const leaveTypes = new Set(['Hadir', 'Izin', 'Sakit', 'Cuti', 'Alfa']);
 
@@ -66,13 +67,13 @@ export async function POST(request) {
       return NextResponse.json({ error: 'Karyawan tidak ditemukan.' }, { status: 404 });
     }
 
-    const [[scan]] = await connection.query(`SELECT COUNT(*) AS total, DATE_FORMAT(MIN(a.timestamp), '%H:%i') AS first_time, DATE_FORMAT(MAX(a.timestamp), '%H:%i:%s') AS last_time FROM attendance_logs a JOIN device_enrollments de ON de.device_id = a.device_id AND de.device_uid = a.uid WHERE de.device_id = ? AND de.employee_uid = ? AND DATE(a.timestamp) = ?`, [device.id, uid, date]);
+    const [[scan]] = await connection.query(`SELECT COUNT(*) AS total, TIMESTAMPDIFF(MINUTE, MIN(a.timestamp), MAX(a.timestamp)) AS span_minutes, DATE_FORMAT(MAX(a.timestamp), '%H:%i:%s') AS last_time FROM attendance_logs a JOIN device_enrollments de ON de.device_id = a.device_id AND de.device_uid = a.uid WHERE de.device_id = ? AND de.employee_uid = ? AND DATE(a.timestamp) = ?`, [device.id, uid, date]);
     const hasScan = Number(scan.total) > 0;
     if (hasScan && !checkOutOnly) {
       await connection.rollback();
       return NextResponse.json({ error: type === 'Hadir' ? 'Pejuang sudah tap masuk di mesin pada tanggal tersebut. Kosongkan jam masuk dan isi jam keluarnya saja.' : 'Pejuang sudah melakukan tap pada tanggal tersebut.' }, { status: 409 });
     }
-    if (hasScan && scan.last_time.slice(0, 5) !== scan.first_time) {
+    if (hasScan && Number(scan.span_minutes) > DOUBLE_TAP_MINUTES) {
       await connection.rollback();
       return NextResponse.json({ error: 'Jam keluar sudah tercatat di mesin pada tanggal tersebut.' }, { status: 409 });
     }
@@ -88,7 +89,7 @@ export async function POST(request) {
       checkIn = hasScan ? scan.last_time : recorded?.manual_check_in || '';
       if (!checkIn || checkOut <= checkIn.slice(0, 5)) {
         await connection.rollback();
-        return NextResponse.json({ error: checkIn ? 'Jam keluar harus lebih akhir dari jam masuk.' : 'Belum ada jam masuk pada tanggal tersebut.' }, { status: 422 });
+        return NextResponse.json({ error: checkIn ? 'Jam keluar harus lebih akhir dari jam masuk atau tap terakhir.' : 'Belum ada jam masuk pada tanggal tersebut.' }, { status: 422 });
       }
       reason ||= recorded?.reason || '';
     }
