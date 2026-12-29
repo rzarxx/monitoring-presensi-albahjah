@@ -16,7 +16,7 @@ async function createRoute({ user, employee = { uid: 7, department: 'Teknik', de
         const matches = employee && params[0] === employee.uid && params[scoped ? 2 : 1] === employee.deviceId && (!scoped || params[1] === employee.department);
         return [matches ? [{ uid: employee.uid }] : []];
       }
-      if (sql.includes('FROM attendance_logs')) return [[scans ? { total: 1, span_minutes: 0, last_time: '07:30:12', ...scans } : { total: 0, span_minutes: null, last_time: null }]];
+      if (sql.includes('FROM attendance_logs')) return [[scans ? { total: 1, span_minutes: 0, first_time: '07:30:12', last_time: '07:30:12', ...scans } : { total: 0, span_minutes: null, first_time: null, last_time: null }]];
       if (sql.startsWith('SELECT id, type')) return [existing];
       if (sql.startsWith('INSERT INTO leaves')) { calls.push({ insert: params }); return [{ affectedRows: 1 }]; }
       throw new Error(`Unexpected SQL: ${sql}`);
@@ -57,6 +57,13 @@ test('hanya Super Admin dapat mencatat atau mengubah hadir manual', async () => 
     }
   }
   const superadmin = await createRoute({ user: { role: 'superadmin' } });
+  for (const previous of [{ id: 1, type: 'Izin', reason: 'surat' }, { id: 1, type: 'Hadir', manual_check_in: '07:00', manual_check_out: '15:00' }]) {
+    const guarded = await createRoute({ user: { role: 'superadmin' }, existing: [previous] });
+    const refused = await guarded.post(request(7, '2026-10-30', 2, 'Hadir'));
+    assert.equal(refused.status, 409);
+    assert.equal(refused.body.needs_confirmation, true);
+    assert.ok(!guarded.calls.includes('commit'));
+  }
   assert.equal((await superadmin.post(request(7, '2026-10-30', 2, 'Hadir'))).status, 200);
   assert.equal((await superadmin.post(request(7, '2026-10-30', 2, 'Hadir', '', ''))).status, 422);
   assert.equal((await superadmin.post(request(7, '2026-10-30', 2, 'Hadir', '16:00', '08:00'))).status, 422);
@@ -80,6 +87,24 @@ test('jam keluar untuk Pejuang yang sudah tap masuk hanya dapat diisi Super Admi
     const tapped = await createRoute({ user: { role: 'superadmin' }, scans: { total: 2, span_minutes } });
     assert.equal((await tapped.post(checkOut('16:00'))).status, status);
   }
+});
+
+test('jam masuk untuk tap pulang yang terbaca sebagai masuk hanya dapat diisi Super Admin', async () => {
+  const scans = { total: 2, first_time: '22:28:24', last_time: '22:28:31' };
+  const checkIn = (time, check_out = '') => request(7, '2026-10-30', 2, 'Hadir', time, check_out);
+  for (const role of ['admin', 'sdm', 'manager', 'kepala_divisi', 'kepala_subdivisi']) {
+    const route = await createRoute({ user: { role, department: 'Teknik' }, scans });
+    assert.equal((await route.post(checkIn('14:00'))).status, 403);
+    assert.ok(!route.calls.some((call) => call.insert));
+  }
+  const route = await createRoute({ user: { role: 'superadmin', username: 'super' }, scans });
+  assert.equal((await route.post(checkIn('22:28'))).status, 422);
+  assert.equal((await route.post(checkIn('14:00', '23:00'))).status, 409);
+  assert.ok(!route.calls.some((call) => call.insert));
+  assert.equal((await route.post(checkIn('14:00'))).status, 200);
+  assert.deepEqual(route.calls.find((call) => call.insert).insert, [2, 7, '2026-10-30', 'Hadir', '', '14:00', '22:28:24', 'super']);
+  const complete = await createRoute({ user: { role: 'superadmin' }, scans: { ...scans, span_minutes: 31 } });
+  assert.equal((await complete.post(checkIn('14:00'))).status, 409);
 });
 
 test('kepala hanya dapat menyimpan status anggota departemen dan mesin sendiri', async () => {

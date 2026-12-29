@@ -7,11 +7,12 @@ import DeviceSelect, { useSelectedDevice } from "@/app/components/DeviceSelect";
 import { useRealtimeStream } from "@/app/components/useRealtimeStream";
 import { useParams } from "next/navigation";
 import Modal from "@/app/components/Modal";
-import CheckOutModal from "@/app/components/CheckOutModal";
+import { saveAttendance } from "@/app/components/saveAttendance";
+import CompleteTimeModal, { CompleteTimeButton } from "@/app/components/CompleteTimeModal";
 import { DOUBLE_TAP_MINUTES } from "@/lib/attendance-rules";
 
 const minutesOf = (time) => Number(time.slice(0, 2)) * 60 + Number(time.slice(3, 5));
-const needsCheckOut = (day) => Boolean(day.check_in) && (!day.check_out || minutesOf(day.check_out) - minutesOf(day.check_in) <= DOUBLE_TAP_MINUTES);
+const isIncomplete = (day) => Boolean(day.check_in) && (!day.check_out || minutesOf(day.check_out) - minutesOf(day.check_in) <= DOUBLE_TAP_MINUTES);
 
 function todayInJakarta() {
   const parts = new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Jakarta", year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(new Date());
@@ -27,7 +28,7 @@ export default function EmployeeProfile() {
   const [isLoading, setIsLoading] = useState(true);
   const [canManageAttendance, setCanManageAttendance] = useState(false);
   const [canRecordManualPresence, setCanRecordManualPresence] = useState(false);
-  const [checkOutTarget, setCheckOutTarget] = useState(null);
+  const [incompleteDay, setIncompleteDay] = useState(null);
   const [absenceModal, setAbsenceModal] = useState({ open: false, type: "Izin", date: todayInJakarta(), reason: "", error: "" });
   const [isSavingAbsence, setIsSavingAbsence] = useState(false);
   const [period, setPeriod] = useState("weekly");
@@ -60,19 +61,15 @@ export default function EmployeeProfile() {
     }
   }, [uid, devicesLoaded]);
 
+  const completeTime = (day, missing) => setIncompleteDay({ uid, name: employee.name, date: day.date, time: day.check_in, missing });
+
   const saveAbsence = async (event) => {
     event.preventDefault();
     if (!deviceId) return;
     setIsSavingAbsence(true);
     setAbsenceModal((current) => ({ ...current, error: "" }));
     try {
-      const res = await fetch(`/api/leaves?device_id=${encodeURIComponent(deviceId)}`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ uid, date: absenceModal.date, type: absenceModal.type, reason: absenceModal.reason, check_in: absenceModal.checkIn, check_out: absenceModal.checkOut }),
-      });
-      const json = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(json.error || "Keterangan gagal disimpan.");
+      await saveAttendance(deviceId, { uid, date: absenceModal.date, type: absenceModal.type, reason: absenceModal.reason, check_in: absenceModal.checkIn, check_out: absenceModal.checkOut });
       setAbsenceModal({ open: false, type: "Izin", date: todayInJakarta(), reason: "", error: "" });
       await loadRecap();
     } catch (error) {
@@ -215,11 +212,14 @@ export default function EmployeeProfile() {
                         <td style={{ padding: "12px 14px", fontSize: "13px", color: "var(--color-outline)", fontFamily: "'JetBrains Mono', monospace" }}>
                           {new Date(`${day.date}T00:00:00Z`).toLocaleDateString("id-ID", { timeZone: "UTC", weekday: "long", day: "numeric", month: "long", year: "numeric" })}
                         </td>
-                        <td style={{ padding: "12px 14px" }}>{day.check_in || "—"}</td>
+                        <td style={{ padding: "12px 14px" }}>
+                          {day.check_in ? <span style={{ marginRight: "10px" }}>{day.check_in}</span> : "—"}
+                          {canRecordManualPresence && isIncomplete(day) && <CompleteTimeButton missing="check_in" onClick={(missing) => completeTime(day, missing)} />}
+                        </td>
                         <td style={{ padding: "12px 14px" }}>
                           {day.check_out && day.check_out !== day.check_in ? <span style={{ marginRight: "10px" }}>{day.check_out}</span> : null}
-                          {canRecordManualPresence && needsCheckOut(day)
-                            ? <button type="button" onClick={() => setCheckOutTarget({ uid, name: employee.name, date: day.date, checkIn: day.check_in })} style={{ padding: "4px 10px", border: "1px solid var(--color-primary)", borderRadius: "6px", background: "transparent", color: "var(--color-primary)", fontSize: "12px", fontWeight: 600, cursor: "pointer" }}>Isi Jam Keluar</button>
+                          {canRecordManualPresence && isIncomplete(day)
+                            ? <CompleteTimeButton missing="check_out" onClick={(missing) => completeTime(day, missing)} />
                             : day.check_out && day.check_out !== day.check_in ? null : "—"}
                         </td>
                         <td style={{ padding: "12px 14px", fontSize: "13px", color: "var(--color-on-background)", fontWeight: 600 }}>
@@ -236,14 +236,15 @@ export default function EmployeeProfile() {
           </div>
         )}
       </div>
-      <CheckOutModal target={checkOutTarget} deviceId={deviceId} onClose={() => setCheckOutTarget(null)} onSaved={loadRecap} />
+      <CompleteTimeModal target={incompleteDay} deviceId={deviceId} onClose={() => setIncompleteDay(null)} onSaved={loadRecap} />
       <Modal isOpen={absenceModal.open} onClose={() => setAbsenceModal({ open: false, type: "Izin", date: todayInJakarta(), reason: "", error: "" })} title="Keterangan Kehadiran" size="sm">
         <form onSubmit={saveAbsence} style={{ display: "grid", gap: "14px" }}>
           <label>Tanggal<input required type="date" value={absenceModal.date} onChange={(event) => setAbsenceModal((current) => ({ ...current, date: event.target.value }))} style={{ display: "block", width: "100%", marginTop: "6px", padding: "8px", boxSizing: "border-box" }} /></label>
           <label>Keterangan<select value={absenceModal.type} onChange={(event) => setAbsenceModal((current) => ({ ...current, type: event.target.value }))} style={{ display: "block", width: "100%", marginTop: "6px", padding: "8px" }}>{canRecordManualPresence && <option>Hadir</option>}<option>Izin</option><option>Sakit</option><option>Alfa</option><option>Cuti</option></select></label>
           {absenceModal.type === 'Hadir' && canRecordManualPresence && <>
-            <label>Jam masuk (WIB, kosongkan bila sudah tercatat)<input type="time" value={absenceModal.checkIn || ''} onChange={(event) => setAbsenceModal((current) => ({ ...current, checkIn: event.target.value }))} style={{ display: "block", width: "100%", padding: "8px" }} /></label>
-            <label>Jam keluar (WIB, opsional)<input type="time" value={absenceModal.checkOut || ''} onChange={(event) => setAbsenceModal((current) => ({ ...current, checkOut: event.target.value }))} style={{ display: "block", width: "100%", padding: "8px" }} /></label>
+            <label>Jam masuk (WIB)<input type="time" value={absenceModal.checkIn || ''} onChange={(event) => setAbsenceModal((current) => ({ ...current, checkIn: event.target.value }))} style={{ display: "block", width: "100%", padding: "8px" }} /></label>
+            <label>Jam keluar (WIB)<input type="time" value={absenceModal.checkOut || ''} onChange={(event) => setAbsenceModal((current) => ({ ...current, checkOut: event.target.value }))} style={{ display: "block", width: "100%", padding: "8px" }} /></label>
+            <small style={{ color: "var(--color-outline)" }}>Bila sudah ada tap di mesin, isi salah satu saja: jam yang belum ada atau yang dikoreksi.</small>
           </>}
           <label>Catatan<textarea value={absenceModal.reason} onChange={(event) => setAbsenceModal((current) => ({ ...current, reason: event.target.value }))} maxLength={1000} rows={3} style={{ display: "block", width: "100%", marginTop: "6px", padding: "8px", boxSizing: "border-box" }} /></label>
           {absenceModal.error && <p style={{ margin: 0, color: "var(--color-error)" }}>{absenceModal.error}</p>}

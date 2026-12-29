@@ -5,8 +5,9 @@ import dynamic from "next/dynamic";
 import Link from "next/link";
 import DashboardShell from "@/app/components/DashboardShell";
 import Modal from "@/app/components/Modal";
-import CheckOutModal from "@/app/components/CheckOutModal";
+import CompleteTimeModal, { CompleteTimeButton } from "@/app/components/CompleteTimeModal";
 import { DOUBLE_TAP_MINUTES } from "@/lib/attendance-rules";
+import { saveAttendance } from "@/app/components/saveAttendance";
 import DeviceSelect, { useSelectedDevice } from "@/app/components/DeviceSelect";
 import { useRealtimeStream } from "@/app/components/useRealtimeStream";
 
@@ -61,7 +62,7 @@ export default function Home() {
   const [canSync, setCanSync] = useState(false);
   const [canManageAttendance, setCanManageAttendance] = useState(false);
   const [canRecordManualPresence, setCanRecordManualPresence] = useState(false);
-  const [checkOutTarget, setCheckOutTarget] = useState(null);
+  const [incompleteDay, setIncompleteDay] = useState(null);
   const [syncJobId, setSyncJobId] = useState("");
 
   // Clock
@@ -252,20 +253,14 @@ export default function Home() {
     setIsSavingAttendanceStatus(true);
     setAttendanceStatusModal((current) => ({ ...current, error: "" }));
     try {
-      const res = await fetch(`/api/leaves?device_id=${encodeURIComponent(selectedDeviceId)}`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          uid: attendanceStatusModal.employee.uid,
-          date: filterDate || todayInJakarta(),
-          type: attendanceStatusModal.type,
-          reason: attendanceStatusModal.reason,
-          check_in: attendanceStatusModal.checkIn,
-          check_out: attendanceStatusModal.checkOut,
-        }),
+      await saveAttendance(selectedDeviceId, {
+        uid: attendanceStatusModal.employee.uid,
+        date: filterDate || todayInJakarta(),
+        type: attendanceStatusModal.type,
+        reason: attendanceStatusModal.reason,
+        check_in: attendanceStatusModal.checkIn,
+        check_out: attendanceStatusModal.checkOut,
       });
-      const json = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(json.error || "Keterangan gagal disimpan.");
       setAttendanceStatusModal({ open: false, employee: null, type: "Izin", reason: "", error: "" });
       await fetchLogs(true);
       await fetchChartData();
@@ -648,7 +643,7 @@ export default function Home() {
                   // Dibandingkan per menit, sama seperti laporan Excel dan PDF.
                   const same     = checkIn && checkOut && Math.floor(checkIn / 60000) === Math.floor(checkOut / 60000);
                   const durMs    = checkIn && checkOut ? checkOut - checkIn : 0;
-                  const needsCheckOut = checkIn && durMs <= DOUBLE_TAP_MINUTES * 60000;
+                  const canComplete = canRecordManualPresence && !isLeave && item.employee_uid && checkIn && durMs <= DOUBLE_TAP_MINUTES * 60000;
                   const durHr    = Math.floor(durMs / 3600000);
                   const durMin   = Math.floor((durMs % 3600000) / 60000);
                   const attendanceDate = item.date || item.attendance_date;
@@ -656,6 +651,14 @@ export default function Home() {
                   const dateStr = parsedDate && !Number.isNaN(parsedDate.getTime())
                     ? parsedDate.toLocaleDateString("id-ID", { timeZone: "Asia/Jakarta", day: "2-digit", month: "short", year: "numeric" })
                     : "—";
+
+                  const completeTime = (missing) => setIncompleteDay({
+                    uid: item.employee_uid,
+                    name: item.name,
+                    date: parsedDate.toLocaleDateString("en-CA", { timeZone: "Asia/Jakarta" }),
+                    time: checkIn.toLocaleTimeString("id-ID", { timeZone: "Asia/Jakarta", hour: "2-digit", minute: "2-digit" }),
+                    missing,
+                  });
 
                   return (
                     <tr key={idx} style={{ borderBottom: "1px solid #eef4ff", transition: "background 0.1s" }}
@@ -678,9 +681,12 @@ export default function Home() {
                             {item.leave_type}
                           </span>
                         ) : checkIn ? (
-                          <span style={{ display: "inline-flex", alignItems: "center", gap: "6px", padding: "4px 10px", background: "rgba(5,150,105,0.08)", color: "var(--color-primary)", borderRadius: "6px", fontSize: "13px", fontWeight: 600 }}>
-                            <span className="material-symbols-outlined" style={{ fontSize: "14px" }}>login</span>
-                            {checkIn.toLocaleTimeString("id-ID", { timeZone: "Asia/Jakarta", hour: "2-digit", minute: "2-digit" })}
+                          <span style={{ display: "inline-flex", alignItems: "center", gap: "10px" }}>
+                            <span style={{ display: "inline-flex", alignItems: "center", gap: "6px", padding: "4px 10px", background: "rgba(5,150,105,0.08)", color: "var(--color-primary)", borderRadius: "6px", fontSize: "13px", fontWeight: 600 }}>
+                              <span className="material-symbols-outlined" style={{ fontSize: "14px" }}>login</span>
+                              {checkIn.toLocaleTimeString("id-ID", { timeZone: "Asia/Jakarta", hour: "2-digit", minute: "2-digit" })}
+                            </span>
+                            {canComplete && parsedDate && <CompleteTimeButton missing="check_in" onClick={completeTime} />}
                           </span>
                         ) : "-"}
                       </td>
@@ -697,14 +703,7 @@ export default function Home() {
                                 {checkOut.toLocaleTimeString("id-ID", { timeZone: "Asia/Jakarta", hour: "2-digit", minute: "2-digit" })}
                               </span>
                             )}
-                            {canRecordManualPresence && needsCheckOut && item.employee_uid && parsedDate && (
-                              <button type="button" onClick={() => setCheckOutTarget({
-                                uid: item.employee_uid,
-                                name: item.name,
-                                date: parsedDate.toLocaleDateString("en-CA", { timeZone: "Asia/Jakarta" }),
-                                checkIn: checkIn.toLocaleTimeString("id-ID", { timeZone: "Asia/Jakarta", hour: "2-digit", minute: "2-digit" }),
-                              })} style={{ padding: "4px 10px", border: "1px solid var(--color-primary)", borderRadius: "6px", background: "transparent", color: "var(--color-primary)", fontSize: "12px", fontWeight: 600, cursor: "pointer" }}>Isi Jam Keluar</button>
-                            )}
+                            {canComplete && parsedDate && <CompleteTimeButton missing="check_out" onClick={completeTime} />}
                           </span>
                         ) : "-"}
                       </td>
@@ -802,7 +801,7 @@ export default function Home() {
         )}
       </Modal>
 
-      <CheckOutModal target={checkOutTarget} deviceId={selectedDeviceId} onClose={() => setCheckOutTarget(null)} onSaved={() => fetchLogs(true)} />
+      <CompleteTimeModal target={incompleteDay} deviceId={selectedDeviceId} onClose={() => setIncompleteDay(null)} onSaved={() => fetchLogs(true)} />
 
       {/* Sync Result Modal */}
       <Modal isOpen={syncModal.open} onClose={() => setSyncModal({ open: false, message: "", success: null })} title={!syncModal.success ? "Sinkronisasi Gagal" : syncModal.diagnostics?.warnings?.length ? "Sinkronisasi Selesai dengan Peringatan" : "Sinkronisasi Berhasil"} size="sm">
