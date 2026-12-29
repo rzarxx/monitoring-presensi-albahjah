@@ -4,6 +4,7 @@ import { useState, useEffect, useCallback } from "react";
 import DashboardShell from "@/app/components/DashboardShell";
 import DeviceSelect, { deviceLabel, useSelectedDevice } from "@/app/components/DeviceSelect";
 import Modal from "@/app/components/Modal";
+import { saveAttendance } from "@/app/components/saveAttendance";
 import Link from "next/link";
 import { sameName } from "@/lib/names";
 import { useRealtimeStream } from "@/app/components/useRealtimeStream";
@@ -327,26 +328,17 @@ export default function Employees() {
         showNotif("Pilih mesin presensi terlebih dahulu.", "error");
         return;
       }
-      const res = await fetch(`/api/leaves?device_id=${encodeURIComponent(leaveModal.deviceId)}`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          uid: leaveModal.employee.uid,
-          date: leaveModal.date,
-          type: leaveModal.type,
-          reason: leaveModal.reason,
-        }),
-      });
-      if (res.ok) {
-        setLeaveModal(emptyLeave);
-        refreshAll();
-        showNotif("Keterangan ketidakhadiran berhasil disimpan!");
-      } else {
-        const json = await res.json();
-        showNotif(json.error || "Gagal menyimpan data izin.", "error");
-      }
-    } catch (e) {
-      showNotif("Terjadi kesalahan.", "error");
+      await saveAttendance(leaveModal.deviceId, {
+        uid: leaveModal.employee.uid,
+        date: leaveModal.date,
+        type: leaveModal.type,
+        reason: leaveModal.reason,
+      }, "Gagal menyimpan data izin.");
+      setLeaveModal(emptyLeave);
+      refreshAll();
+      showNotif("Keterangan ketidakhadiran berhasil disimpan!");
+    } catch (error) {
+      showNotif(error.message || "Terjadi kesalahan.", "error");
     } finally {
       setIsSubmitting(false);
     }

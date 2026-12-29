@@ -54,7 +54,7 @@ test('attendance queries and department isolation on an isolated MySQL instance'
     }
 
     dependencies['@/lib/attendance-rules'] = { ...await load('lib/attendance-rules.js') };
-    dependencies['@/lib/recorded-checkout'] = { ...await load('lib/recorded-checkout.js') };
+    dependencies['@/lib/recorded-time'] = { ...await load('lib/recorded-time.js') };
     const report = await load('lib/attendance-report.js');
     const rows = await report.getAttendanceReport({ deviceId: 2, user, dateFrom: today, dateTo: today, department: user.department });
     assert.equal(rows.length, 2);
@@ -88,13 +88,14 @@ test('attendance queries and department isolation on an isolated MySQL instance'
     assert.equal(summary.sakit, 0);
 
     const leaves = await load('app/api/leaves/route.js');
-    const save = (uid, type) => leaves.POST({ url: 'http://localhost/api/leaves?device_id=2', json: async () => ({ uid, date: today, type, check_in: '08:15', check_out: '16:30' }) });
+    const save = (uid, type, extra = {}) => leaves.POST({ url: 'http://localhost/api/leaves?device_id=2', json: async () => ({ uid, date: today, type, check_in: '08:15', check_out: '16:30', ...extra }) });
     assert.equal((await save(3, 'Alfa')).status, 404);
     assert.equal((await save(1, 'Alfa')).status, 409);
     assert.equal((await save(2, 'Hadir')).status, 403);
     user.role = 'superadmin';
     user.username = 'super-tester';
-    assert.equal((await save(2, 'Hadir')).status, 200);
+    assert.equal((await save(2, 'Hadir')).status, 409);
+    assert.equal((await save(2, 'Hadir', { replace: true })).status, 200);
     user.role = 'kepala_divisi';
     assert.equal((await save(2, 'Alfa')).status, 403);
     const [savedPresence] = await query('SELECT manual_by FROM leaves WHERE device_id = 2 AND uid = 2 AND date = ? LIMIT 1', [today]);
@@ -183,11 +184,18 @@ test('attendance queries and department isolation on an isolated MySQL instance'
     await query("INSERT INTO employees VALUES (31,'Kembar','Uji'),(32,'Kembar','Uji'),(33,'Kembar','Uji')");
     await query("INSERT INTO device_enrollments (device_id,device_uid,employee_uid,display_name) VALUES (5,131,31,'K'),(5,132,32,'K'),(5,133,33,'K')");
     await query('INSERT INTO attendance_logs (device_id,uid,timestamp) VALUES (5,131,?),(5,131,?),(5,132,?),(5,133,?)', [`${today} 07:30:12`, `${today} 15:45:00`, `${today} 07:30:12`, `${today} 07:30:12`]);
-    const checkOut = (uid, check_out, device = 5) => leaves.POST({ url: `http://localhost/api/leaves?device_id=${device}`, json: async () => ({ uid, date: today, type: 'Hadir', check_out }) });
+    const checkOut = (uid, check_out, device = 5, extra = {}) => leaves.POST({ url: `http://localhost/api/leaves?device_id=${device}`, json: async () => ({ uid, date: today, type: 'Hadir', check_out, ...extra }) });
     assert.equal((await checkOut(31, '17:00')).status, 409);
     assert.equal((await checkOut(32, '07:30')).status, 422);
     assert.equal((await checkOut(32, '15:00')).status, 200);
-    assert.equal((await checkOut(32, '15:45')).status, 200);
+    // Isian kedua tidak menimpa jam lama tanpa persetujuan; isian yang sama tidak perlu bertanya.
+    const refused = await checkOut(32, '15:45');
+    assert.equal(refused.status, 409);
+    assert.equal(refused.body.needs_confirmation, true);
+    assert.match(refused.body.error, /Hadir 07:30–15:00/);
+    assert.equal((await query("SELECT TIME_FORMAT(manual_check_out, '%H:%i') AS t FROM leaves WHERE device_id = 5 AND uid = 32"))[0].t, '15:00');
+    assert.equal((await checkOut(32, '15:00')).status, 200);
+    assert.equal((await checkOut(32, '15:45', 5, { replace: true })).status, 200);
     const snapshot = async (uid, people = 3) => {
       const { employee_key, ...reportRow } = (await report.getAttendanceReport({ deviceId: 5, user, dateFrom: today, dateTo: today })).find((entry) => entry.employee_key === String(uid));
       const { body } = await logs.GET({ url: `http://localhost/api/logs?device_id=5&date=${today}&limit=100` });
@@ -225,6 +233,63 @@ test('attendance queries and department isolation on an isolated MySQL instance'
     assert.equal(machine.reportRow.jam_masuk, '07:30');
     assert.equal(machine.reportRow.jam_keluar, '15:45');
     assert.equal(machine.recapDay.scan_count, 3);
+    // Tap pulang terbaca sebagai masuk: jam masuk dilengkapi dan sama dengan tap mesin.
+    await query("INSERT INTO employees VALUES (61,'Malam','Uji'),(62,'Malam','Uji')");
+    await query("INSERT INTO device_enrollments (device_id,device_uid,employee_uid,display_name) VALUES (5,161,61,'M'),(5,162,62,'M')");
+    for (const time of ['22:28:24', '22:28:31']) await query('INSERT INTO attendance_logs (device_id,uid,timestamp) VALUES (5,161,?),(5,162,?)', [`${today} ${time}`, `${today} ${time}`]);
+    await query('INSERT INTO attendance_logs (device_id,uid,timestamp) VALUES (5,161,?)', [`${today} 14:05:00`]);
+    const checkIn = (uid, check_in, extra = {}, device = 5) => leaves.POST({ url: `http://localhost/api/leaves?device_id=${device}`, json: async () => ({ uid, date: today, type: 'Hadir', check_in, ...extra }) });
+    assert.equal((await checkIn(61, '13:00')).status, 409);
+    assert.equal((await checkIn(62, '22:28')).status, 422);
+    assert.equal((await checkIn(62, '13:00')).status, 200);
+    assert.equal((await checkIn(62, '14:05')).status, 409);
+    assert.equal((await checkIn(62, '14:05', { replace: true })).status, 200);
+    assert.deepEqual(await snapshot(62, 7), await snapshot(61, 7));
+    const evening = await snapshot(62, 7);
+    assert.deepEqual([evening.reportRow.jam_masuk, evening.reportRow.jam_keluar, evening.recapDay.scan_count, evening.feed.length], ['14:05', '22:28', 3, 3]);
+    // Tap masuk asli yang baru tersinkron menggantikan jam masuk yang dilengkapi.
+    await query('INSERT INTO attendance_logs (device_id,uid,timestamp) VALUES (5,162,?)', [`${today} 14:20:00`]);
+    const synced = await snapshot(62, 7);
+    assert.deepEqual([synced.reportRow.jam_masuk, synced.recapDay.check_in, synced.recapDay.scan_count, synced.feed.length], ['14:20', '14:20', 3, 3]);
+    // Tap susulan di dekat jam yang sudah ada tidak menghilangkan jam yang dilengkapi.
+    await query("INSERT INTO employees VALUES (71,'Susulan','Uji'),(72,'Susulan','Uji'),(73,'Susulan','Uji'),(74,'Susulan','Uji')");
+    await query("INSERT INTO device_enrollments (device_id,device_uid,employee_uid,display_name) VALUES (5,171,71,'S'),(5,172,72,'S'),(5,173,73,'S'),(5,174,74,'S')");
+    const tap = (uid, time) => query('INSERT INTO attendance_logs (device_id,uid,timestamp) VALUES (5,?,?)', [uid + 100, `${today} ${time}`]);
+    const times = async (uid, people) => { const s = await snapshot(uid, people); assert.equal(s.recapDay.check_in, s.reportRow.jam_masuk); assert.equal(s.recapDay.check_out, s.reportRow.jam_keluar); assert.equal(s.feed.length, s.recapDay.scan_count); return [s.reportRow.jam_masuk, s.reportRow.jam_keluar, s.recapDay.scan_count]; };
+    await tap(71, '07:30:12');
+    assert.equal((await checkOut(71, '16:00')).status, 200);
+    await tap(71, '07:33:40');
+    assert.deepEqual(await times(71, 8), ['07:30', '16:00', 3]);
+    await tap(72, '16:10:12');
+    assert.equal((await checkIn(72, '07:30')).status, 200);
+    await tap(72, '16:12:40');
+    assert.deepEqual(await times(72, 9), ['07:30', '16:12', 3]);
+    // Jam masuk dicatat manual, lalu tap pulang asli masuk dari mesin: keduanya dipakai.
+    assert.equal((await checkIn(73, '07:30')).status, 200);
+    await tap(73, '16:05:00');
+    assert.deepEqual(await times(73, 10), ['07:30', '16:05', 2]);
+    // Masuk dan keluar dicatat manual, lalu hanya tap masuk asli yang muncul.
+    assert.equal((await checkIn(74, '07:30', { check_out: '16:00' })).status, 200);
+    await tap(74, '07:25:00');
+    assert.deepEqual(await times(74, 11), ['07:25', '16:00', 2]);
+    // Setelah tap mesin lengkap, seluruhnya memakai mesin.
+    await tap(74, '15:40:00');
+    assert.deepEqual(await times(74, 11), ['07:25', '15:40', 2]);
+    await query("INSERT INTO employees VALUES (63,'Catat','Uji')");
+    await query("INSERT INTO device_enrollments (device_id,device_uid,employee_uid,display_name) VALUES (6,163,63,'C')");
+    // Keterangan Izin tidak berubah menjadi Hadir tanpa persetujuan.
+    await query("INSERT INTO leaves (device_id,uid,date,type,reason) VALUES (6,63,?,'Izin','surat')", [today]);
+    const overLeave = await checkIn(63, '08:00', {}, 6);
+    assert.equal(overLeave.status, 409);
+    assert.match(overLeave.body.error, /Izin \("surat"\)/);
+    await query('DELETE FROM leaves WHERE device_id = 6 AND uid = 63');
+    // Tanpa tap mesin: jam yang dicatat Super Admin dapat dijadikan jam keluar.
+    assert.equal((await checkIn(63, '08:00', { complete: 'check_in' }, 6)).status, 422);
+    assert.equal((await checkIn(63, '16:00', {}, 6)).status, 200);
+    assert.equal((await checkIn(63, '08:00', { complete: 'check_in' }, 6)).status, 200);
+    const [turned] = await query("SELECT TIME_FORMAT(manual_check_in, '%H:%i') AS masuk, TIME_FORMAT(manual_check_out, '%H:%i') AS keluar FROM leaves WHERE device_id = 6 AND uid = 63");
+    assert.deepEqual({ ...turned }, { masuk: '08:00', keluar: '16:00' });
+    assert.equal((await checkIn(63, '07:00', { complete: 'check_in' }, 6)).status, 422);
     // Masuk juga dari Super Admin: jam keluar menyusul tanpa menghapus jam masuk dan catatan.
     assert.equal((await checkOut(24, '15:45', 4)).status, 200);
     const [completed] = await query("SELECT TIME_FORMAT(manual_check_in, '%H:%i') AS masuk, TIME_FORMAT(manual_check_out, '%H:%i') AS keluar, reason FROM leaves WHERE device_id = 4 AND uid = 24");
@@ -237,11 +302,13 @@ test('attendance queries and department isolation on an isolated MySQL instance'
     assert.equal(personTwo.length, 1);
     assert.equal(personTwo[0].leave_type, null);
     assert.equal(personTwo[0].jam_masuk, '09:00');
+    assert.equal(personTwo[0].jam_keluar, '16:30');
 
     await query("INSERT INTO employees VALUES (4,'Concurrent','Teknik')");
     await query("INSERT INTO device_enrollments (device_id,device_uid,employee_uid,display_name) VALUES (2,15,4,'Concurrent')");
     const results = await Promise.all([save(4, 'Sakit'), save(4, 'Izin')]);
-    assert.deepEqual(results.map((result) => result.status), [200, 200]);
+    // Dua orang menyimpan bersamaan: yang kedua diberi tahu, bukan menimpa diam-diam.
+    assert.deepEqual(results.map((result) => result.status).sort(), [200, 409]);
     const [{ count }] = await query('SELECT COUNT(*) AS count FROM leaves WHERE device_id = 2 AND uid = 4 AND date = ?', [today]);
     assert.equal(count, 1);
 
